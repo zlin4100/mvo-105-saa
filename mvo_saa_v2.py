@@ -18,14 +18,15 @@ from scipy.optimize import minimize
 ASSETS = ["CASH", "BOND", "EQUITY", "COMMODITY"]
 
 # Expected annual returns (order: CASH, BOND, EQUITY, COMMODITY)
-MU = np.array([0.0262, 0.0119, 0.1307, 0.0883])
+# Sources: CASH=SHIBOR 1W, BOND=10Y CGB yield, EQUITY=CSI300 ETF, COMMODITY=composite (gold 70% + industrial 30%)
+MU = np.array([0.0244, 0.0400, 0.1302, 0.0779])
 
 # Covariance matrix in original order: BOND, CASH, COMMODITY, EQUITY
 SIGMA_OLD = np.array([
-    [0.000422,  0.000003, -0.000024, -0.000985],
-    [0.000003,  0.000010, -0.000085,  0.000091],
-    [-0.000024, -0.000085, 0.009452, -0.000274],
-    [-0.000985,  0.000091, -0.000274, 0.068279],
+    [ 0.000705, -0.000006, -0.000042, -0.000805],
+    [-0.000006,  0.000004, -0.000041,  0.000071],
+    [-0.000042, -0.000041,  0.008157, -0.000348],
+    [-0.000805,  0.000071, -0.000348,  0.068733],
 ])
 
 # Reorder: old [BOND=0, CASH=1, COMMODITY=2, EQUITY=3]
@@ -75,9 +76,6 @@ RISK_ASSETS_MAX_BASE = 0.95
 # Integer bounds bandwidth by risk level (percentage points)
 BAND_WIDTH = {"C1": 4, "C2": 6, "C3": 8, "C4": 10, "C5": 12}
 
-# Soft penalty weights
-ALPHA_R = 200
-ALPHA_V = 200
 
 
 # =============================================================================
@@ -88,30 +86,24 @@ def clamp(x, lo, hi):
     return max(lo, min(hi, x))
 
 
-def solve_mvo_v2(mu, sigma, lam, return_floor, vol_min, vol_max,
-                 commodity_min=COMMODITY_MIN_BASE, alpha_v=ALPHA_V):
-    """Solve continuous MVO with dual soft penalties (return floor + vol target)."""
+def risk_vol_range(vol_min, vol_max, risk):
+    """Split [vol_min, vol_max] into 5 equal sub-intervals; return sub-interval for risk level.
+
+    C1 (most conservative) gets the lowest sub-interval, C5 (most aggressive) gets the highest.
+    """
+    idx = RISK_LEVELS.index(risk)  # C1=0 .. C5=4
+    step = (vol_max - vol_min) / 5.0
+    r_min = vol_min + idx * step
+    r_max = vol_min + (idx + 1) * step
+    return r_min, r_max
+
+
+def solve_mvo_v2(mu, sigma, vol_min, vol_max, commodity_min=COMMODITY_MIN_BASE):
+    """Solve continuous MVO: maximize expected return subject to hard volatility constraints."""
     n = len(mu)
 
     def objective(w):
-        ret = w @ mu
-        risk = w @ sigma @ w
-        utility = ret - 0.5 * lam * risk
-
-        # Soft penalty 1: return floor
-        shortfall_r = max(0.0, return_floor - ret)
-        penalty_return = ALPHA_R * shortfall_r ** 2
-
-        # Soft penalty 2: volatility target range
-        sigma_p = math.sqrt(max(risk, 0.0))
-        if sigma_p < vol_min:
-            penalty_vol = alpha_v * (vol_min - sigma_p) ** 2
-        elif sigma_p > vol_max:
-            penalty_vol = alpha_v * (sigma_p - vol_max) ** 2
-        else:
-            penalty_vol = 0.0
-
-        return -(utility - penalty_return - penalty_vol)
+        return -(w @ mu)  # maximize expected return
 
     # Bounds per asset
     bounds = [
@@ -126,6 +118,8 @@ def solve_mvo_v2(mu, sigma, lam, return_floor, vol_min, vol_max,
     constraints = [
         {"type": "eq", "fun": lambda w: np.sum(w) - 1.0},
         {"type": "ineq", "fun": lambda w: rac - w[2] - w[3]},
+        {"type": "ineq", "fun": lambda w: math.sqrt(max(w @ sigma @ w, 1e-20)) - vol_min},
+        {"type": "ineq", "fun": lambda w: vol_max - math.sqrt(max(w @ sigma @ w, 1e-20))},
     ]
 
     # Initial guess: equal weight as starting point
@@ -445,34 +439,37 @@ def main():
     for risk in RISK_LEVELS:
         for stage in LIFE_STAGES:
             for need in NEEDS:
-                lam = LAMBDA_MAP[risk]
-                return_floor = NEED_RETURN_FLOOR[need]
+                lam = LAMBDA_MAP[risk]           # metadata only (not used in optimization)
+                return_floor = NEED_RETURN_FLOOR[need]  # metadata only
                 vol_min = SIGMA_TARGET[stage]["vol_min"]
                 vol_max = SIGMA_TARGET[stage]["vol_max"]
 
+                # Split [vol_min, vol_max] into 5 sub-intervals by risk level
+                r_vol_min, r_vol_max = risk_vol_range(vol_min, vol_max, risk)
+
                 # --- Solve continuous MVO with fallback chain ---
-                w_cont = solve_mvo_v2(MU, SIGMA, lam, return_floor, vol_min, vol_max)
+                w_cont = solve_mvo_v2(MU, SIGMA, r_vol_min, r_vol_max)
                 commodity_min_used = COMMODITY_MIN_BASE
-                alpha_v_used = ALPHA_V
                 fallback_note = ""
 
                 # Fallback 1: reduce COMMODITY_MIN_BASE to 0
                 if w_cont is None:
                     commodity_min_used = 0.0
                     w_cont = solve_mvo_v2(
-                        MU, SIGMA, lam, return_floor, vol_min, vol_max,
+                        MU, SIGMA, r_vol_min, r_vol_max,
                         commodity_min=0.0
                     )
                     fallback_note = "commodity_min=0"
 
-                # Fallback 2: reduce alpha_v to 80
+                # Fallback 2: widen volatility range by 20%
                 if w_cont is None:
-                    alpha_v_used = 80
+                    r_vol_min_relaxed = r_vol_min * 0.8
+                    r_vol_max_relaxed = r_vol_max * 1.2
                     w_cont = solve_mvo_v2(
-                        MU, SIGMA, lam, return_floor, vol_min, vol_max,
-                        commodity_min=0.0, alpha_v=80
+                        MU, SIGMA, r_vol_min_relaxed, r_vol_max_relaxed,
+                        commodity_min=0.0
                     )
-                    fallback_note = "commodity_min=0,alpha_v=80"
+                    fallback_note = "commodity_min=0,vol_range_relaxed_20pct"
 
                 # Fallback 3: mark infeasible but continue
                 if w_cont is None:
@@ -653,6 +650,23 @@ def main():
         print(f"\nERROR: {risk_violations} risk assets cap violations found")
     else:
         print(f"All risk assets cap constraints met (<= {risk_assets_max_pct}%): OK")
+
+    # Check volatility target compliance (per risk-level sub-interval)
+    vol_violations = 0
+    for _, row in df.iterrows():
+        stage = row["life_stage"]
+        r = row["risk_level"]
+        vm = SIGMA_TARGET[stage]["vol_min"]
+        vx = SIGMA_TARGET[stage]["vol_max"]
+        r_vm, r_vx = risk_vol_range(vm, vx, r)
+        av = row["ann_vol"]
+        # Allow 0.5% tolerance for integer rounding effects
+        if av < r_vm - 0.005 or av > r_vx + 0.005:
+            vol_violations += 1
+    if vol_violations > 0:
+        print(f"\nWARNING: {vol_violations} rows have ann_vol outside risk-level sub-interval (with 0.5% tolerance)")
+    else:
+        print("All portfolio volatilities within risk-level sub-interval (with 0.5% tolerance): OK")
 
     # Show infeasible rows
     infeasible = df[df["feasible"] == False]

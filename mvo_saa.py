@@ -17,14 +17,15 @@ from scipy.optimize import minimize
 ASSETS = ["CASH", "BOND", "EQUITY", "COMMODITY"]
 
 # Expected annual returns (order: CASH, BOND, EQUITY, COMMODITY)
-MU = np.array([0.0262, 0.0119, 0.1307, 0.0883])
+# Sources: CASH=SHIBOR 1W, BOND=10Y CGB yield, EQUITY=CSI300 ETF, COMMODITY=composite (gold 70% + industrial 30%)
+MU = np.array([0.0244, 0.0400, 0.1302, 0.0779])
 
 # Covariance matrix in original order: BOND, CASH, COMMODITY, EQUITY
 SIGMA_OLD = np.array([
-    [0.000422,  0.000003, -0.000024, -0.000985],
-    [0.000003,  0.000010, -0.000085,  0.000091],
-    [-0.000024, -0.000085, 0.009452, -0.000274],
-    [-0.000985,  0.000091, -0.000274, 0.068279],
+    [ 0.000705, -0.000006, -0.000042, -0.000805],
+    [-0.000006,  0.000004, -0.000041,  0.000071],
+    [-0.000042, -0.000041,  0.008157, -0.000348],
+    [-0.000805,  0.000071, -0.000348,  0.068733],
 ])
 
 # Reorder: old [BOND=0, CASH=1, COMMODITY=2, EQUITY=3]
