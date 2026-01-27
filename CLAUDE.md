@@ -4,6 +4,10 @@
 
 MVO-105 SAA Integer Weights Generator — a financial optimization system that generates 105 Strategic Asset Allocation (SAA) configurations using Mean-Variance Optimization (MVO). Produces integer-weight portfolios across 4 asset classes (Cash, Bond, Equity, Commodity) for every combination of 5 risk levels × 7 life stages × 3 financial needs.
 
+Two versions coexist independently:
+- **V1 (`mvo_saa.py`)** — life-stage constraints via asset-level bounds (cash_min, bond_min, risk_cap, com_cap)
+- **V2 (`mvo_saa_v2.py`)** — life-stage constraints via portfolio volatility target ranges (σ_min ~ σ_max)
+
 ## Tech Stack
 
 - **Language:** Python 3.14
@@ -19,8 +23,11 @@ source .venv/bin/activate
 # Install dependencies
 pip install -r requirements.txt
 
-# Run the generator (outputs CSV + quality checks to stdout)
+# Run V1 generator (asset-bounds approach)
 python3 mvo_saa.py
+
+# Run V2 generator (volatility-target approach)
+python3 mvo_saa_v2.py
 ```
 
 There is no test suite, linter, or formatter configured.
@@ -28,19 +35,23 @@ There is no test suite, linter, or formatter configured.
 ## Project Structure
 
 ```
-mvo_saa.py                              # Single-file application (631 lines)
+mvo_saa.py                              # V1: asset-bounds approach (631 lines)
+mvo_saa_v2.py                           # V2: volatility-target approach
 requirements.txt                        # numpy, scipy, pandas
-mvo_105_weights_saa_int_bounds_plus.csv # Generated output (105 rows × 23 cols)
+mvo_105_weights_saa_int_bounds_plus.csv # V1 generated output (105 rows)
+mvo_105_weights_saa_v2.csv             # V2 generated output (105 rows)
 docs/
-  business_rules.md                     # Business logic and constraints reference
-  math_explanation.md                   # Mathematical foundations (MVO theory)
+  business_rules.md                     # V1 business logic and constraints reference
+  math_explanation.md                   # V1 mathematical foundations
+  business_rules_v2.md                  # V2 business logic and constraints reference
+  math_explanation_v2.md                # V2 mathematical foundations
 ```
 
 ## Architecture
 
-Pipeline per configuration (105 total):
+### V1 Pipeline (mvo_saa.py)
 
-1. **Build constraints** — synthesize from 3 dimensions (risk level, life stage, need)
+1. **Build constraints** — synthesize from 3 dimensions (risk level, life stage, need) using asset-level bounds tables
 2. **Continuous MVO** — scipy SLSQP optimizer maximizing `U(w) = w^T·μ - 0.5·λ·w^T·Σ·w` with soft return-floor penalty
 3. **Integer bounds** — convert continuous bounds to integer percentages (0–100%)
 4. **Integer projection** — largest remainder method + greedy constraint repair (max 50 iterations)
@@ -51,7 +62,22 @@ Key design choices:
 - Fallback strategy: if integer projection fails, reduce equity_min then commodity_min
 - All constants hardcoded (no external config files or CLI args)
 
-## Code Organization (sections in mvo_saa.py)
+### V2 Pipeline (mvo_saa_v2.py)
+
+1. **Continuous MVO** — scipy SLSQP optimizer maximizing `U(w) = w^T·μ - 0.5·λ·w^T·Σ·w` with **dual soft penalties** (return floor + volatility target range)
+2. **Integer bounds** — derived from continuous solution (center ± bandwidth per risk level), then normalized for feasibility
+3. **Integer projection** — same as V1 (largest remainder + greedy repair)
+4. **Metrics** — same as V1
+
+Key design choices:
+- Both return floor and volatility target are **soft constraints** (penalty-based)
+- Life-stage control is at **portfolio level** (volatility range), not asset level
+- Integer bounds are **solution-driven** (wrapped around continuous optimum)
+- Fallback chain: commodity_min → 0, then alpha_v → 80, then mark infeasible
+
+## Code Organization
+
+### V1 sections (mvo_saa.py)
 
 1. Constants & inputs (asset params, covariance matrix, lookup tables)
 2. `build_constraints()` — constraint synthesis from 3 dimensions
@@ -62,6 +88,17 @@ Key design choices:
 7. `main()` — triple nested loop, CSV generation
 8. Quality checks — sum validation, bound violations, risk asset cap
 
+### V2 sections (mvo_saa_v2.py)
+
+1. Constants & inputs (shared asset params + V2-specific: sigma_target, global bounds, band_width, alpha_r/alpha_v)
+2. `solve_mvo_v2()` — continuous optimization with dual soft penalties (return floor + volatility target)
+3. `derive_int_bounds()` — integer bounds from continuous solution (center ± bandwidth)
+4. `normalize_bounds()` — ensure bounds admit feasible integer solutions
+5. Integer projection (`largest_remainder`, `project_to_integer`, `check_feasibility`)
+6. `compute_metrics()` — return, volatility, Sharpe
+7. `main()` — triple nested loop with fallback chain, CSV generation
+8. Quality checks — sum validation, bound violations, risk asset cap
+
 ## Coding Conventions
 
 - `UPPER_CASE` for constants, `snake_case` for functions and variables
@@ -69,3 +106,4 @@ Key design choices:
 - Section headers marked with `# ===` dividers
 - No PEP 8 enforcement
 - Procedural style with numpy vectorized operations
+- V1 and V2 are fully independent files (no shared modules)
