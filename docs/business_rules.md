@@ -19,16 +19,30 @@
 
 ### 1.2 年化期望收益率
 
-| 资产 | 期望收益 |
-|------|---------|
-| CASH | 2.62% |
-| BOND | 1.19% |
-| EQUITY | 13.07% |
-| COMMODITY | 8.83% |
+| 资产 | 期望收益 | 数据来源 |
+|------|---------|---------|
+| CASH | 2.44% | SHIBOR 1周利率（2013-2025，月频，均值×12） |
+| BOND | 4.00% | 10年期国债收益率（2013-2025，月频，均值×12） |
+| EQUITY | 13.02% | 沪深300ETF/510300（2013-2025，月频，均值×12） |
+| COMMODITY | 7.79% | 商品综合：黄金70%+工业30%（2013-2025，月频，均值×12） |
 
 ### 1.3 无风险利率
 
 `rf = 1.4%`（用于计算夏普比率）
+
+### 1.4 各资产年化波动率
+
+| 资产 | 年化波动率 | 来源 |
+|------|-----------|------|
+| CASH | 0.20% | 协方差矩阵对角线 sqrt(σ²) |
+| BOND | 2.66% | 同上 |
+| EQUITY | 26.22% | 同上 |
+| COMMODITY | 9.03% | 同上 |
+
+**关键协方差特征**：
+- BOND-EQUITY 协方差为负（-0.000805），提供良好的分散化效应
+- EQUITY-COMMODITY 协方差为负（-0.000348），混合持有可降低组合波动率
+- 协方差矩阵按 [CASH, BOND, EQUITY, COMMODITY] 排列（由原始 [BOND, CASH, COMMODITY, EQUITY] 顺序重排而来）
 
 ---
 
@@ -226,7 +240,9 @@ BOND_max_pct      = 100 - CASH_min_pct - EQUITY_min_pct - COMMODITY_min_pct
 U(w) = w^T × mu - 0.5 × lambda × w^T × Sigma × w
 ```
 
-### 7.2 收益下限软约束
+### 7.2 收益下限（软约束）
+
+return_floor 通过惩罚项实现，属于**软约束**——当组合收益低于目标时施加二次惩罚，但不强制要求必须达到。
 
 ```
 shortfall = max(0, return_floor - w^T × mu)
@@ -237,13 +253,31 @@ shortfall = max(0, return_floor - w^T × mu)
 
 **规则含义**：当组合收益低于 return_floor 时，每差 1% 收益，效用被扣减 `200 × 0.01² = 0.02`。差距越大惩罚呈平方增长——差 4% 的惩罚是差 1% 的 16 倍。
 
-### 7.3 优化约束
+### 7.3 优化硬约束
 
-同时满足：
-- `w_cash + w_bond + w_equity + w_commodity = 1`（满仓）
-- 各资产 `w_i >= 对应下限`
-- `w_commodity <= commodity_cap`
-- `w_equity + w_commodity <= risk_assets_cap`（风险资产总上限）
+以下约束传递给 scipy SLSQP 求解器，属于**硬约束**——优化器保证最终解严格满足：
+
+- `w_cash + w_bond + w_equity + w_commodity = 1`（满仓）— 等式硬约束
+- 各资产 `w_i >= 对应下限` — bounds 硬约束
+- `w_commodity <= commodity_cap` — bounds 硬约束
+- `w_equity + w_commodity <= risk_assets_cap`（风险资产总上限）— 不等式硬约束
+
+### 7.4 硬约束与软约束对照
+
+| 约束 | 类型 | 实现方式 | 可违反？ |
+|------|------|---------|---------|
+| sum(w) = 1 | 硬约束 | SLSQP 等式约束 | 否 |
+| w_i >= 下限（cash_min, bond_min, equity_min, commodity_min） | 硬约束 | SLSQP bounds | 否 |
+| w_commodity <= commodity_cap | 硬约束 | SLSQP bounds | 否 |
+| w_equity + w_commodity <= risk_assets_cap | 硬约束 | SLSQP 不等式约束 | 否 |
+| w^T·mu >= return_floor | **软约束** | 二次惩罚项（penalty=200） | 是（以惩罚代价） |
+
+### 7.5 优化器配置
+
+- 求解器：scipy SLSQP（Sequential Least Squares Programming）
+- 收敛容差：ftol = 1e-12
+- 最大迭代：maxiter = 500
+- 凸性：目标函数为二次凸函数，约束为线性 → 保证全局最优（软约束的二次惩罚项也是凸的，不影响凸性）
 
 ---
 
