@@ -57,8 +57,8 @@ STAGE_BASE = {
     "退休":     {"cash_min": 0.15, "bond_min": 0.55, "risk_cap": 0.30, "com_cap": 0.25},
 }
 
-# Risk level adjustments
-CASH_MIN_ADJ = {"C1": 0.10, "C2": 0.06, "C3": 0.0, "C4": -0.02, "C5": -0.03}
+# Risk level adjustments (V1: cash_min for C4/C5 aligned with C3; no further downshift)
+CASH_MIN_ADJ = {"C1": 0.10, "C2": 0.06, "C3": 0.0, "C4": 0.0, "C5": 0.0}
 RISK_CAP_ADJ = {"C1": -0.25, "C2": -0.15, "C3": 0.0, "C4": 0.10, "C5": 0.20}
 COM_CAP_ADJ = {"C1": -0.05, "C2": -0.03, "C3": 0.0, "C4": 0.03, "C5": 0.05}
 
