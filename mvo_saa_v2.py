@@ -76,6 +76,34 @@ RISK_ASSETS_MAX_BASE = 0.95
 # Integer bounds bandwidth by risk level (percentage points)
 BAND_WIDTH = {"C1": 4, "C2": 6, "C3": 8, "C4": 10, "C5": 12}
 
+# Per-life-stage cash minimum floor (integer percentage points)
+CASH_MIN_BY_STAGE = {
+    '刚毕业':      3,
+    '单身青年':    4,
+    '二人世界':    7,
+    '小孩学前':   10,
+    '小孩成年前':  8,
+    '子女成年':    6,
+    '退休':       12,
+}
+
+# Optional risk-level boost to cash minimum (integer percentage points)
+CASH_BOOST_BY_RISK = {
+    'C1': 2,
+    'C2': 1,
+    'C3': 0,
+    'C4': 0,
+    'C5': 0,
+}
+
+
+def get_cash_min(life_stage, risk_level, apply_risk_boost=False):
+    """Return cash minimum as a float fraction (e.g., 0.12 for 12%)."""
+    base = CASH_MIN_BY_STAGE[life_stage]
+    if apply_risk_boost:
+        boost = CASH_BOOST_BY_RISK.get(risk_level, 0)
+        return (base + boost) / 100.0
+    return base / 100.0
 
 
 # =============================================================================
@@ -98,8 +126,8 @@ def risk_vol_range(vol_min, vol_max, risk):
     return r_min, r_max
 
 
-def solve_mvo_v2(mu, sigma, vol_min, vol_max, commodity_min=COMMODITY_MIN_BASE):
-    """Solve continuous MVO: maximize expected return subject to hard volatility constraints."""
+def solve_mvo_v2(mu, sigma, vol_min, vol_max, commodity_min=COMMODITY_MIN_BASE, cash_min=CASH_MIN_BASE):
+    """Solve continuous MVO: maximize expected return subject to hard volatility and cash floor constraints."""
     n = len(mu)
 
     def objective(w):
@@ -107,7 +135,7 @@ def solve_mvo_v2(mu, sigma, vol_min, vol_max, commodity_min=COMMODITY_MIN_BASE):
 
     # Bounds per asset
     bounds = [
-        (CASH_MIN_BASE, CASH_MAX_BASE),
+        (cash_min, CASH_MAX_BASE),
         (BOND_MIN_BASE, BOND_MAX_BASE),
         (EQUITY_MIN_BASE, EQUITY_MAX_BASE),
         (commodity_min, COMMODITY_MAX_BASE),
@@ -152,10 +180,11 @@ def solve_mvo_v2(mu, sigma, vol_min, vol_max, commodity_min=COMMODITY_MIN_BASE):
 # Section 3: Integer Bounds from Continuous Solution
 # =============================================================================
 
-def derive_int_bounds(w_cont, risk, commodity_min_used=COMMODITY_MIN_BASE):
+def derive_int_bounds(w_cont, risk, commodity_min_used=COMMODITY_MIN_BASE, cash_min_used=CASH_MIN_BASE):
     """Derive 8 integer percentage bounds from the continuous solution."""
     band = BAND_WIDTH[risk]
     commodity_min_pct_floor = round(commodity_min_used * 100)
+    cash_min_pct_floor = round(cash_min_used * 100)
 
     mins = []
     maxs = []
@@ -173,6 +202,7 @@ def derive_int_bounds(w_cont, risk, commodity_min_used=COMMODITY_MIN_BASE):
 
     # CASH (index 0)
     maxs[0] = min(maxs[0], round(CASH_MAX_BASE * 100))         # <= 80
+    mins[0] = max(mins[0], cash_min_pct_floor)                  # >= life-stage cash floor
 
     # BOND (index 1)
     maxs[1] = min(maxs[1], round(BOND_MAX_BASE * 100))         # <= 95
@@ -203,14 +233,14 @@ def derive_int_bounds(w_cont, risk, commodity_min_used=COMMODITY_MIN_BASE):
         "risk_assets_max": risk_assets_max_pct,
     }
 
-    return normalize_bounds(bounds)
+    return normalize_bounds(bounds, cash_min_floor=cash_min_pct_floor)
 
 
 # =============================================================================
 # Section 4: Bounds Normalization
 # =============================================================================
 
-def normalize_bounds(bounds):
+def normalize_bounds(bounds, cash_min_floor=0):
     """Ensure integer bounds admit at least one feasible solution (sum=100)."""
     keys_min = ["cash_min_pct", "bond_min_pct", "equity_min_pct", "commodity_min_pct"]
     keys_max = ["cash_max_pct", "bond_max_pct", "equity_max_pct", "commodity_max_pct"]
@@ -229,7 +259,8 @@ def normalize_bounds(bounds):
         excess = sum_min - 100
         for idx in reduce_order:
             k = keys_min[idx]
-            reduce = min(excess, bounds[k])
+            floor = cash_min_floor if idx == 0 else 0
+            reduce = min(excess, bounds[k] - floor)
             bounds[k] -= reduce
             excess -= reduce
             if excess <= 0:
@@ -447,8 +478,11 @@ def main():
                 # Split [vol_min, vol_max] into 5 sub-intervals by risk level
                 r_vol_min, r_vol_max = risk_vol_range(vol_min, vol_max, risk)
 
+                # Per-life-stage cash minimum (hard floor, not relaxed in fallbacks)
+                cash_min = get_cash_min(stage, risk, apply_risk_boost=False)
+
                 # --- Solve continuous MVO with fallback chain ---
-                w_cont = solve_mvo_v2(MU, SIGMA, r_vol_min, r_vol_max)
+                w_cont = solve_mvo_v2(MU, SIGMA, r_vol_min, r_vol_max, cash_min=cash_min)
                 commodity_min_used = COMMODITY_MIN_BASE
                 fallback_note = ""
 
@@ -457,7 +491,7 @@ def main():
                     commodity_min_used = 0.0
                     w_cont = solve_mvo_v2(
                         MU, SIGMA, r_vol_min, r_vol_max,
-                        commodity_min=0.0
+                        commodity_min=0.0, cash_min=cash_min
                     )
                     fallback_note = "commodity_min=0"
 
@@ -467,7 +501,7 @@ def main():
                     r_vol_max_relaxed = r_vol_max * 1.2
                     w_cont = solve_mvo_v2(
                         MU, SIGMA, r_vol_min_relaxed, r_vol_max_relaxed,
-                        commodity_min=0.0
+                        commodity_min=0.0, cash_min=cash_min
                     )
                     fallback_note = "commodity_min=0,vol_range_relaxed_20pct"
 
@@ -479,7 +513,7 @@ def main():
                     reason = "solver failed after all fallbacks"
 
                     # Still derive bounds and project for output
-                    ib = derive_int_bounds(w_cont, risk, commodity_min_used)
+                    ib = derive_int_bounds(w_cont, risk, commodity_min_used, cash_min_used=cash_min)
                     w_int = project_to_integer(w_cont, ib)
                     w_final = w_int.astype(float) / 100.0
                     exp_ret, ann_vol, sharpe = compute_metrics(w_final, MU, SIGMA, RF)
@@ -511,7 +545,7 @@ def main():
                     continue
 
                 # --- Derive integer bounds from continuous solution ---
-                ib = derive_int_bounds(w_cont, risk, commodity_min_used)
+                ib = derive_int_bounds(w_cont, risk, commodity_min_used, cash_min_used=cash_min)
 
                 # --- Project to integer weights ---
                 w_int = project_to_integer(w_cont, ib)
@@ -650,6 +684,17 @@ def main():
         print(f"\nERROR: {risk_violations} risk assets cap violations found")
     else:
         print(f"All risk assets cap constraints met (<= {risk_assets_max_pct}%): OK")
+
+    # Check per-life-stage cash floor compliance
+    cash_floor_violations = 0
+    for _, row in df.iterrows():
+        floor_pct = CASH_MIN_BY_STAGE[row["life_stage"]]
+        if row["w_cash_pct"] < floor_pct:
+            cash_floor_violations += 1
+    if cash_floor_violations > 0:
+        print(f"\nERROR: {cash_floor_violations} cash floor violations found")
+    else:
+        print("All cash weights meet life-stage floor: OK")
 
     # Check volatility target compliance (per risk-level sub-interval)
     vol_violations = 0
