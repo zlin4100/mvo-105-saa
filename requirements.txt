@@ -2,3 +2,7 @@ numpy
 scipy
 pandas
 matplotlib
+cvxpy
+osqp
+ecos
+scs
