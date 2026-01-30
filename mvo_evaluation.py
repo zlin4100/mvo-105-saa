@@ -76,7 +76,7 @@ K_NEED_RISKASSET = {"保值": 0.75, "增值": 1.00, "传承": 0.90}
 
 # Typical client profiles from outline.md
 TYPICAL_CLIENTS = [
-    {"id": "A1", "life_stage": "刚毕业", "risk_level": "C3", "need": "增值"},
+    {"id": "A1", "life_stage": "刚毕业", "risk_level": "C2", "need": "增值"},
     {"id": "A2", "life_stage": "刚毕业", "risk_level": "C5", "need": "增值"},
     {"id": "B1", "life_stage": "二人世界", "risk_level": "C3", "need": "增值"},
     {"id": "B2", "life_stage": "二人世界", "risk_level": "C2", "need": "保值"},
