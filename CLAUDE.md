@@ -4,14 +4,15 @@
 
 MVO-105 SAA Integer Weights Generator — a financial optimization system that generates 105 Strategic Asset Allocation (SAA) configurations using Mean-Variance Optimization (MVO). Produces integer-weight portfolios across 4 asset classes (Cash, Bond, Equity, Commodity) for every combination of 5 risk levels × 7 life stages × 3 financial needs.
 
-Two versions coexist independently:
+Three versions coexist independently:
 - **V1 (`mvo_saa.py`)** — life-stage constraints via asset-level bounds (cash_min, bond_min, risk_cap, com_cap)
 - **V2 (`mvo_saa_v2.py`)** — life-stage constraints via portfolio volatility target ranges (σ_min ~ σ_max)
+- **V3 (`mvo_saa_v3.py`)** — enhanced constraints (cash floor + vol cap + risk asset cap + commodity tiered + return floor degradable)
 
 ## Tech Stack
 
 - **Language:** Python 3.14
-- **Dependencies:** numpy, scipy, pandas
+- **Dependencies:** numpy, scipy, pandas, cvxpy
 - **Virtual environment:** `.venv` (created with `python3.14 -m venv .venv`)
 
 ## Commands
@@ -28,6 +29,9 @@ python3 mvo_saa.py
 
 # Run V2 generator (volatility-target approach)
 python3 mvo_saa_v2.py
+
+# Run V3 generator (enhanced constraints approach)
+python3 mvo_saa_v3.py
 ```
 
 There is no test suite, linter, or formatter configured.
@@ -37,14 +41,18 @@ There is no test suite, linter, or formatter configured.
 ```
 mvo_saa.py                              # V1: asset-bounds approach (631 lines)
 mvo_saa_v2.py                           # V2: volatility-target approach
-requirements.txt                        # numpy, scipy, pandas
+mvo_saa_v3.py                           # V3: enhanced constraints (874 lines)
+requirements.txt                        # numpy, scipy, pandas, cvxpy
 mvo_105_weights_saa_int_bounds_plus.csv # V1 generated output (105 rows)
-mvo_105_weights_saa_v2.csv             # V2 generated output (105 rows)
+mvo_105_weights_saa_v2.csv              # V2 generated output (105 rows)
+mvo_105_weights_saa_v3.csv              # V3 generated output (105 rows)
 docs/
   business_rules.md                     # V1 business logic and constraints reference
   math_explanation.md                   # V1 mathematical foundations
   business_rules_v2.md                  # V2 business logic and constraints reference
   math_explanation_v2.md                # V2 mathematical foundations
+  business_rules_v3.md                  # V3 business logic and constraints reference
+  math_explanation_v3.md                # V3 mathematical foundations
 ```
 
 ## Architecture
@@ -75,6 +83,22 @@ Key design choices:
 - Integer bounds are **solution-driven** (wrapped around continuous optimum)
 - Fallback chain: commodity_min → 0, then alpha_v → 80, then mark infeasible
 
+### V3 Pipeline (mvo_saa_v3.py)
+
+1. **Continuous MVO** — cvxpy solver maximizing `U(w) = w^T·μ - 0.5·λ·w^T·Σ·w` with multi-layer hard constraints
+2. **Degradation logic** — return floor cascade (0.07→0.06→0.05→None for 增值), commodity hard→soft→off
+3. **Integer bounds** — derived from continuous solution (center ± bandwidth per risk level)
+4. **Integer projection** — largest remainder + greedy repair with risk_asset_max enforcement
+5. **Metrics** — expected return, volatility, variance, utility, Sharpe ratio
+
+Key design choices:
+- **Cash minimum**: hard constraint by life stage (3%–12%)
+- **Volatility cap**: sigma_cap = sigma_stage_max × m_risk (hard constraint)
+- **Risk asset cap**: risk_asset_max = stage × k_risk × k_need (hard constraint, three-way multiplication)
+- **Commodity minimum**: tiered (hard → soft → off based on risk/need eligibility)
+- **Return floor**: degradable for 增值/传承, None for 保值
+- Solver: cvxpy with OSQP → ECOS → SCS fallback
+
 ## Code Organization
 
 ### V1 sections (mvo_saa.py)
@@ -99,6 +123,17 @@ Key design choices:
 7. `main()` — triple nested loop with fallback chain, CSV generation
 8. Quality checks — sum validation, bound violations, risk asset cap
 
+### V3 sections (mvo_saa_v3.py)
+
+1. Constants & inputs (asset params, covariance matrix, constraint tables: CASH_MIN_STAGE, SIGMA_STAGE_MAX, M_RISK, RISK_ASSET_MAX_STAGE, K_RISK, K_NEED_RISKASSET)
+2. `ensure_psd()` — PSD correction for covariance matrix
+3. `solve_mvo_v3_core()` — continuous optimization with multi-layer constraints via cvxpy
+4. `solve_mvo_v3_with_degradation()` — wrapper with floor/commodity degradation logic
+5. Integer projection (`largest_remainder`, `derive_int_bounds`, `normalize_bounds`, `project_to_integer`, `repair_integer_weights`)
+6. `compute_metrics()` — return, volatility, variance, utility, Sharpe
+7. `main()` — triple nested loop with degradation tracking, CSV generation
+8. Quality checks — 7 compliance checks + degradation summary
+
 ## Coding Conventions
 
 - `UPPER_CASE` for constants, `snake_case` for functions and variables
@@ -106,4 +141,4 @@ Key design choices:
 - Section headers marked with `# ===` dividers
 - No PEP 8 enforcement
 - Procedural style with numpy vectorized operations
-- V1 and V2 are fully independent files (no shared modules)
+- V1, V2, and V3 are fully independent files (no shared modules)
