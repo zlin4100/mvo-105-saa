@@ -32,6 +32,9 @@ python3 mvo_saa_v2.py
 
 # Run V3 generator (enhanced constraints approach)
 python3 mvo_saa_v3.py
+
+# Run model evaluation (V1/V2/V3/BlackBox comparison)
+python3 mvo_evaluation.py
 ```
 
 There is no test suite, linter, or formatter configured.
@@ -42,17 +45,23 @@ There is no test suite, linter, or formatter configured.
 mvo_saa.py                              # V1: asset-bounds approach (631 lines)
 mvo_saa_v2.py                           # V2: volatility-target approach
 mvo_saa_v3.py                           # V3: enhanced constraints (874 lines)
+mvo_evaluation.py                       # Model evaluation module (V1/V2/V3/BlackBox comparison)
 requirements.txt                        # numpy, scipy, pandas, cvxpy
 mvo_105_weights_saa_int_bounds_plus.csv # V1 generated output (105 rows)
 mvo_105_weights_saa_v2.csv              # V2 generated output (105 rows)
 mvo_105_weights_saa_v3.csv              # V3 generated output (105 rows)
+12_420_cust.csv                         # BlackBox 12 typical client portfolios
 docs/
   business_rules.md                     # V1 business logic and constraints reference
   math_explanation.md                   # V1 mathematical foundations
   business_rules_v2.md                  # V2 business logic and constraints reference
   math_explanation_v2.md                # V2 mathematical foundations
-  business_rules_v3.md                  # V3 business logic and constraints reference
-  math_explanation_v3.md                # V3 mathematical foundations
+  business_rules_v3.md                  # V3 business logic and constraints reference (with λ详解, m_risk, k_risk tuned params)
+  math_explanation_v3.md                # V3 mathematical foundations (with m_risk, k_risk tuned params)
+report/
+  outline.md                            # Evaluation framework and methodology (4-model comparison)
+  mvo_evaluation_detailed.csv           # Full comparison output (327 rows: V1+V2+V3+BlackBox)
+  mvo_evaluation_typical_clients.csv    # 12 typical client case studies
 ```
 
 ## Architecture
@@ -98,6 +107,10 @@ Key design choices:
 - **Commodity minimum**: tiered (hard → soft → off based on risk/need eligibility)
 - **Return floor**: degradable for 增值/传承, None for 保值
 - Solver: cvxpy with OSQP → ECOS → SCS fallback
+
+V3 tuned parameters (optimized for C1/C2 Sharpe ratio ~5% above BlackBox):
+- **M_RISK** (volatility multiplier): C1=0.10, C2=0.15, C3=0.80, C4=1.00, C5=1.00
+- **K_RISK** (risk asset multiplier): C1=0.15, C2=0.20, C3=0.85, C4=1.00, C5=1.10
 
 ## Code Organization
 
