@@ -11,17 +11,11 @@
 ### 1.1 组合年化波动率（Ex-ante）
 
 * 资产顺序固定为：`[CASH, BOND, EQUITY, COMMODITY]`
-* 使用 V3 年化协方差矩阵 Σ（固定）计算：
-  [
-  \sigma(w)=\sqrt{w^\top \Sigma w}
-  ]
+* 使用 V3 年化协方差矩阵 Σ（固定）计算：$\sigma(w)=\sqrt{w^\top \Sigma w}$
 
 ### 1.2 波动率上限 sigma_cap（硬上限）
 
-V3 已定义：
-[
-\sigma_{cap}=\sigma_{stage_max}(stage)\times m_{risk}(risk)
-]
+V3 已定义：$\sigma_{cap}=\sigma_{stage_max}(stage)\times m_{risk}(risk)$
 
 **阶段上限表（sigma_stage_max）**
 
@@ -62,9 +56,7 @@ V3 已定义：
 
 为兼容 C1/C2 极低 cap（例如 1%～2%）与 C4/C5 较高 cap（14%～16%），采用：
 
-[
-\text{eps_vol}=\text{clip}\Big(0.05\times\sigma_{cap},\ 0.10%,\ 0.50%\Big)
-]
+$$\text{eps\_vol}=\text{clip}\Big(0.05\times\sigma_{cap},\ 0.10\%,\ 0.50\%\Big)$$
 
 * `0.05 × sigma_cap`：相对带宽（cap 越大允许越宽）
 * 下限 `0.10%`：防止 cap 很小时带宽太窄导致“抖动触发”
@@ -85,9 +77,7 @@ V3 已定义：
 
 触发后不建议“刚压到 cap”，否则容易再次贴边触发。目标设为：
 
-[
-\sigma_{target}= \sigma_{cap}-\text{eps_release}
-]
+$$\sigma_{target}= \sigma_{cap}-\text{eps\_release}$$
 
 ### 3.2 执行原则
 
@@ -103,22 +93,15 @@ V3 已定义：
 ### 4.1 优化目标（两选一，推荐 L2 更稳定）
 
 **推荐目标（L2 最小改动）**
-[
-\min_w \ |w-w_0|_2^2
-]
+$$\min_w \ |w-w_0|_2^2$$
 
 （可选）**最小换手（L1）**
-[
-\min_w \ \sum_i |w_i-w_{0,i}|
-]
+$$\min_w \ \sum_i |w_i-w_{0,i}|$$
 
 ### 4.2 约束条件（必须满足）
 
 1. **预算约束**：`sum(w)=1`，`w_i ≥ 0`
-2. **波动率目标**（核心）：
-   [
-   w^\top \Sigma w \le \sigma_{target}^2
-   ]
+2. **波动率目标**（核心）：$w^\top \Sigma w \le \sigma_{target}^2$
 3. **V3 现金下限（硬约束）**：`w[CASH] ≥ cash_min_stage[stage]`
 4. **V3 风险资产上限（硬约束）**：`w[EQUITY]+w[COMMODITY] ≤ risk_asset_max(stage,risk,need)`
 5. **V3 Commodity 分档规则（保持一致）**：
